@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>Dark Sky Intervals — Mobile Optimized</title>
+  <title>🌙 Enhanced Astronomy Planner with Cloud Forecast</title>
   <link rel="stylesheet" href="enhanced-styles.css">
   
   <!-- Leaflet CSS -->
@@ -27,10 +27,100 @@
   <script src="calculation-engine.js"></script>
   <script src="timeline-renderer.js"></script>
   <script src="card-renderer.js"></script>
-  <script src="app-controller.js"></script>
+  
+  <!-- Cloud integration styles -->
+  <style>
+    /* Cloud forecast integration styles */
+    .cloud-excellent {
+      background: linear-gradient(135deg, #26de81 0%, #20bf6b 100%);
+    }
+
+    .cloud-good {
+      background: linear-gradient(135deg, #4a90e2 0%, #357abd 100%);
+    }
+
+    .cloud-poor {
+      background: linear-gradient(135deg, #ff6b6b 0%, #ee5a24 100%);
+    }
+
+    .cloud-unknown {
+      background: linear-gradient(135deg, #95a5a6 0%, #7f8c8d 100%);
+    }
+
+    .timeline-interval-cloud {
+      font-size: 9px;
+      color: rgba(255,255,255,0.9);
+      font-weight: 500;
+      text-shadow: 0 1px 2px rgba(0,0,0,0.3);
+      white-space: nowrap;
+      line-height: 1;
+      margin-top: 2px;
+    }
+
+    .cloud-legend {
+      display: flex;
+      justify-content: center;
+      gap: 15px;
+      margin: 10px 0;
+      font-size: 11px;
+      color: #b8c5d1;
+      flex-wrap: wrap;
+    }
+
+    .cloud-legend-item {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .cloud-legend-color {
+      width: 12px;
+      height: 12px;
+      border-radius: 6px;
+    }
+
+    .timeline-cloud-column {
+      width: 50px;
+      text-align: center;
+      flex-shrink: 0;
+      font-size: 10px;
+      color: #b8c5d1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .cloud-fetch-status {
+      text-align: center;
+      font-size: 12px;
+      color: #b8c5d1;
+      margin: 10px 0;
+      padding: 5px;
+      background: rgba(42, 42, 62, 0.6);
+      border-radius: 6px;
+    }
+
+    /* Mobile adjustments */
+    @media (max-width: 768px) {
+      .cloud-legend {
+        font-size: 9px;
+        gap: 8px;
+      }
+      
+      .timeline-cloud-column {
+        width: 35px;
+        font-size: 8px;
+      }
+      
+      .timeline-interval-cloud {
+        font-size: 7px;
+      }
+    }
+  </style>
 </head>
 <body>
-  <h1>🌙 Dark Sky Timeline</h1>
+  <h1>🌙 Enhanced Astronomy Planner</h1>
   
   <div class="view-toggle">
     <div class="toggle-buttons">
@@ -74,6 +164,10 @@
         </label>
         <label for="startingDate">Start Date:</label>
         <input type="date" id="startingDate">
+        <label for="includeCloudData">
+          <input type="checkbox" id="includeCloudData" style="margin-right: 5px;" checked>
+          Include Cloud Forecast
+        </label>
       </div>
     </div>
   </div>
@@ -93,6 +187,7 @@
           <span id="detailEndTime"></span>
         </div>
         <div>Duration: <strong id="detailDuration"></strong></div>
+        <div id="detailCloudInfo" style="margin-top: 10px;"></div>
         
         <div class="detail-moon-info">
           <div class="detail-moon-phase">
@@ -152,6 +247,662 @@
     </div>
   </div>
 
+  <!-- Load the original app controller first -->
+  <script src="app-controller.js"></script>
+  
+  <!-- Enhanced App Controller with Cloud Integration -->
+  <script>
+    // Cloud forecast integration
+    class CloudForecastManager {
+      constructor() {
+        this.cloudData = new Map(); // dateString -> hourlyCloudData
+        this.fetchInProgress = false;
+      }
 
+      async fetchCloudForecast(lat, lon, days = 5) {
+        if (this.fetchInProgress) return;
+        this.fetchInProgress = true;
+
+        console.log(`🌤️ Fetching cloud forecast for ${lat}, ${lon} (${days} days)`);
+
+        try {
+          const url = `https://api.open-meteo.com/v1/forecast` +
+            `?latitude=${lat}&longitude=${lon}` +
+            `&hourly=cloudcover` +
+            `&forecast_days=${days}` +
+            `&timezone=auto`;
+
+          console.log('Cloud API URL:', url);
+          
+          const response = await fetch(url);
+          if (!response.ok) throw new Error('Cloud forecast API request failed');
+          
+          const data = await response.json();
+          console.log('Cloud API response:', data);
+          
+          this.processCloudData(data);
+          console.log('Processed cloud data size:', this.cloudData.size);
+          console.log('Date range in cloud data:', Array.from(this.cloudData.keys()).sort());
+          
+          return true;
+        } catch (error) {
+          console.error('Failed to fetch cloud forecast:', error);
+          return false;
+        } finally {
+          this.fetchInProgress = false;
+        }
+      }
+
+      processCloudData(data) {
+        this.cloudData.clear();
+        
+        if (!data?.hourly?.time || !data?.hourly?.cloudcover) {
+          console.warn('Cloud data missing required fields:', data);
+          return;
+        }
+
+        const times = data.hourly.time;
+        const clouds = data.hourly.cloudcover;
+        
+        console.log(`🕐 RAW HOURLY CLOUD DATA (${times.length} hours):`);
+        console.log('================================================');
+        
+        // Log first 24 hours of raw data for detailed inspection
+        const maxLogEntries = Math.min(48, times.length); // Show first 48 hours
+        for (let i = 0; i < maxLogEntries; i++) {
+          const iso = times[i];
+          const cloudValue = clouds[i];
+          const processedCloud = Number.isFinite(cloudValue) ? Math.round(cloudValue) : null;
+          console.log(`${iso} → ${cloudValue} (processed: ${processedCloud}%)`);
+        }
+        
+        if (times.length > maxLogEntries) {
+          console.log(`... and ${times.length - maxLogEntries} more hours`);
+        }
+        
+        console.log('================================================');
+        console.log(`📊 Processing ${times.length} hours of cloud data into structured format`);
+
+        for (let i = 0; i < times.length; i++) {
+          const iso = times[i];
+          const dateStr = iso.split('T')[0];
+          const hour = new Date(iso).getHours();
+          const cloudPercent = Number.isFinite(clouds[i]) ? Math.round(clouds[i]) : null;
+
+          if (!this.cloudData.has(dateStr)) {
+            this.cloudData.set(dateStr, new Map());
+          }
+          
+          this.cloudData.get(dateStr).set(hour, cloudPercent);
+        }
+        
+        console.log('📅 Processed cloud data by date:');
+        Array.from(this.cloudData.entries()).forEach(([dateStr, hourlyMap]) => {
+          const hourlyEntries = Array.from(hourlyMap.entries()).sort((a, b) => a[0] - b[0]);
+          console.log(`  ${dateStr}: ${hourlyEntries.map(([h, c]) => `${h}h:${c}%`).join(', ')}`);
+        });
+      }
+
+      getCloudCover(date, hour) {
+        const dateStr = date.toISODate();
+        const dayData = this.cloudData.get(dateStr);
+        return dayData ? dayData.get(hour) : null;
+      }
+
+      getHourlyCloudCover(startDT, endDT) {
+        const hourlyData = [];
+        let current = startDT.startOf('hour');
+        const end = endDT.startOf('hour').plus({ hours: 1 });
+
+        while (current < end) {
+          const cloud = this.getCloudCover(current, current.hour);
+          hourlyData.push({
+            time: current.toFormat('HH:mm'),
+            hour: current.hour,
+            cloudPercent: cloud,
+            dateTime: current
+          });
+          current = current.plus({ hours: 1 });
+        }
+
+        return hourlyData;
+      }
+
+      getAverageCloudCover(startDT, endDT) {
+        const clouds = [];
+        let current = startDT.startOf('hour');
+        const end = endDT.startOf('hour').plus({ hours: 1 });
+
+        console.log(`Getting cloud cover from ${current.toFormat('yyyy-MM-dd HH:mm')} to ${end.toFormat('yyyy-MM-dd HH:mm')}`);
+
+        while (current < end) {
+          const cloud = this.getCloudCover(current, current.hour);
+          console.log(`  ${current.toFormat('yyyy-MM-dd HH:mm')}: ${cloud}%`);
+          if (cloud !== null) clouds.push(cloud);
+          current = current.plus({ hours: 1 });
+        }
+
+        const avg = clouds.length > 0 ? Math.round(clouds.reduce((a, b) => a + b, 0) / clouds.length) : null;
+        console.log(`  Average: ${avg}% from ${clouds.length} data points`);
+        return avg;
+      }
+
+      getCloudQuality(cloudPercent) {
+        if (cloudPercent === null) return 'unknown';
+        if (cloudPercent <= 25) return 'excellent';
+        if (cloudPercent <= 50) return 'good';
+        return 'poor';
+      }
+
+      getCloudIcon(cloudPercent) {
+        if (cloudPercent === null) return '❓';
+        if (cloudPercent <= 25) return '✨';
+        if (cloudPercent <= 50) return '⭐';
+        return '☁️';
+      }
+    }
+
+    // Enhanced App Controller
+    class EnhancedAppController extends AppController {
+      constructor() {
+        super(); // must be first
+        // set or keep defaults after super()
+        this.timelineRenderer = new EnhancedTimelineRenderer();
+        // optional placeholder; finalized in init() to guard against base calling init() early
+        this.cloudManager = this.cloudManager ?? null;
+      }
+
+      setupEventListeners() {
+        // Call parent setupEventListeners first
+        super.setupEventListeners();
+        
+        // Add event listener for cloud data checkbox
+        document.getElementById('includeCloudData').addEventListener('change', () => {
+          if (this.globalData) {
+            this.recalculate();
+          }
+        });
+      }
+
+      async init() {
+        // Guard-create dependencies in case base constructor invoked init() during super()
+        if (!this.cloudManager) this.cloudManager = new CloudForecastManager();
+        if (!(this.timelineRenderer instanceof EnhancedTimelineRenderer)) {
+          this.timelineRenderer = new EnhancedTimelineRenderer();
+        }
+
+        this.setupEventListeners();
+        this.initializeDefaultValues();
+        
+        // Initial calculation with cloud data
+        try {
+          const { lat, lon } = this.locationManager.getCoordinates();
+          const threshold = parseFloat(document.getElementById('sunThreshold').value);
+          const includeCloudData = document.getElementById('includeCloudData').checked;
+          
+          // Fetch cloud data if enabled (limit to 7 days to ensure data availability)
+          if (includeCloudData) {
+            document.getElementById('chartContainer').innerHTML = '<div class="loading">📡 Fetching cloud forecast...</div>';
+            await this.cloudManager.fetchCloudForecast(lat, lon, 7);
+          }
+          
+          this.globalData = await this.calculationEngine.calculateIntervalsWithNewMoonRule(threshold, lat, lon);
+          
+          // Add cloud data to intervals if available
+          if (includeCloudData && this.cloudManager.cloudData.size > 0) {
+            this.addCloudDataToIntervals();
+          }
+          
+          this.renderChart(this.globalData);
+        } catch (err) {
+          console.error('Error on initial load:', err);
+          document.getElementById('chartContainer').innerHTML =
+            `<div class="loading">Error: ${err.message}</div>`;
+        }
+      }
+
+      async recalculate() {
+        const updateBtn = document.getElementById('updateBtn');
+        const threshold = parseFloat(document.getElementById('sunThreshold').value);
+        const showEmptyDays = document.getElementById('showEmptyDays').checked;
+        const includeCloudData = document.getElementById('includeCloudData').checked;
+        const startingDateInput = document.getElementById('startingDate').value;
+
+        updateBtn.disabled = true;
+        updateBtn.textContent = '🔄 Calculating...';
+        document.getElementById('chartContainer').innerHTML = '<div class="loading">Calculating...</div>';
+
+        try {
+          const { lat, lon } = this.locationManager.getCoordinates();
+          
+          // Fetch cloud data if enabled (limit to 7 days)
+          if (includeCloudData) {
+            document.getElementById('chartContainer').innerHTML = '<div class="loading">📡 Fetching cloud forecast...</div>';
+            await this.cloudManager.fetchCloudForecast(lat, lon, 7);
+          }
+
+          // Parse custom start date if provided
+          const customStartDate = startingDateInput ? new Date(startingDateInput) : null;
+          
+          // Calculate intervals with NEW MOON RULE and custom start date
+          this.globalData = await this.calculationEngine.calculateIntervalsWithNewMoonRule(threshold, lat, lon, customStartDate);
+          
+          // Add cloud data to intervals if available
+          if (includeCloudData && this.cloudManager.cloudData.size > 0) {
+            this.addCloudDataToIntervals();
+          }
+          
+          // If showEmptyDays is enabled, add empty day entries
+          if (showEmptyDays) {
+            this.globalData = this.calculationEngine.addEmptyDays(this.globalData);
+          }
+          
+          this.renderChart(this.globalData);
+        } catch (err) {
+          console.error('Error calculating intervals:', err);
+          document.getElementById('chartContainer').innerHTML = `<div class="loading">Error: ${err.message}</div>`;
+        } finally {
+          updateBtn.disabled = false;
+          updateBtn.textContent = '🔄 Update';
+        }
+      }
+
+      addCloudDataToIntervals() {
+        console.log(`🔍 Adding hourly cloud data to ${this.globalData.intervals.length} intervals`);
+        
+        let foundCompletelyNullInterval = false;
+        
+        this.globalData.intervals.forEach((interval, index) => {
+          if (!interval.isEmpty && !foundCompletelyNullInterval) {
+            console.log(`Interval ${index}: ${interval.dayLabel} from ${interval.startDT.toFormat('h:mm a')} to ${interval.endDT.toFormat('h:mm a')}`);
+            
+            // Get hourly cloud data for the entire interval
+            const hourlyCloudData = this.cloudManager.getHourlyCloudCover(interval.startDT, interval.endDT);
+            
+            // Check if ALL cloud data for this interval is null (completely beyond forecast range)
+            const allDataIsNull = hourlyCloudData.every(h => h.cloudPercent === null);
+            const hasAnyValidData = hourlyCloudData.some(h => h.cloudPercent !== null);
+            
+            if (allDataIsNull) {
+              console.log(`  ⚠️ All cloud data is null for ${interval.dayLabel} - stopping cloud data processing here`);
+              foundCompletelyNullInterval = true;
+              return; // Don't add cloud data to this or subsequent intervals
+            }
+            
+            // This interval has at least some valid cloud data, add it
+            interval.hourlyCloudData = hourlyCloudData;
+            
+            // Calculate average only from valid data points
+            const validCloudData = hourlyCloudData.filter(h => h.cloudPercent !== null);
+            const avgCloud = validCloudData.length > 0 ? 
+              Math.round(validCloudData.reduce((sum, h) => sum + h.cloudPercent, 0) / validCloudData.length) : 
+              null;
+            
+            interval.cloudCover = avgCloud;
+            interval.cloudQuality = this.cloudManager.getCloudQuality(avgCloud);
+            
+            console.log(`  → Hourly cloud data:`, hourlyCloudData.map(h => `${h.time}:${h.cloudPercent === null ? 'null' : h.cloudPercent + '%'}`));
+            console.log(`  → Average: ${avgCloud}% from ${validCloudData.length}/${hourlyCloudData.length} valid hours (${interval.cloudQuality})`);
+          } else if (foundCompletelyNullInterval) {
+            console.log(`Interval ${index}: ${interval.dayLabel} - skipping cloud data (beyond reliable forecast range)`);
+          }
+        });
+        
+        const withCloudData = this.globalData.intervals.filter(iv => iv.hourlyCloudData !== undefined);
+        console.log(`✅ ${withCloudData.length} intervals have cloud data, ${this.globalData.intervals.length - withCloudData.length} intervals beyond forecast range`);
+      }
+
+      renderChart(data) {
+        this.hideDetailPanel();
+        
+        // Add cloud legend if cloud data is available
+        const hasCloudData = data.intervals.some(iv => iv.cloudCover !== undefined);
+        
+        switch(this.currentView) {
+          case 'timeline':
+            this.timelineRenderer.renderMobileTimeline(data);
+            if (hasCloudData) this.addCloudLegend();
+            break;
+          case 'cards':
+            this.cardRenderer.renderCards(data);
+            break;
+        }
+        
+        this.updateStats(data);
+      }
+
+      addCloudLegend() {
+        const chartContainer = document.getElementById('chartContainer');
+        const legend = document.createElement('div');
+        legend.className = 'cloud-legend';
+        legend.innerHTML = `
+          <div style="text-align: center; margin-bottom: 10px; color: #ffffff; font-weight: 500;">
+            ☁️ Cloud Forecast: Color-coded hourly cloud coverage within dark periods
+          </div>
+          <div style="display: flex; justify-content: center; gap: 15px; font-size: 11px; flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 5px;">
+              <div style="width: 16px; height: 16px; background: rgba(34, 197, 94, 0.8); border-radius: 3px;"></div>
+              <span>0-25% Clear</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 5px;">
+              <div style="width: 16px; height: 16px; background: rgba(251, 191, 36, 0.8); border-radius: 3px;"></div>
+              <span>26-50% Partly Cloudy</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 5px;">
+              <div style="width: 16px; height: 16px; background: rgba(249, 115, 22, 0.8); border-radius: 3px;"></div>
+              <span>51-75% Mostly Cloudy</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 5px;">
+              <div style="width: 16px; height: 16px; background: rgba(239, 68, 68, 0.8); border-radius: 3px;"></div>
+              <span>76-100% Overcast</span>
+            </div>
+          </div>
+        `;
+        chartContainer.appendChild(legend);
+      }
+
+      showDetailPanel(interval) {
+        super.showDetailPanel(interval);
+        
+        // Add cloud information to detail panel
+        const cloudInfoDiv = document.getElementById('detailCloudInfo');
+        if (interval.cloudCover !== undefined) {
+          const icon = this.cloudManager.getCloudIcon(interval.cloudCover);
+          const quality = interval.cloudQuality;
+          cloudInfoDiv.innerHTML = `
+            <div style="background: rgba(255,255,255,0.1); padding: 8px; border-radius: 6px;">
+              <strong>Cloud Forecast:</strong> ${icon} ${interval.cloudCover}% (${quality.toUpperCase()})
+            </div>
+          `;
+        } else {
+          cloudInfoDiv.innerHTML = '';
+        }
+      }
+    }
+
+    // Enhanced Timeline Renderer
+    class EnhancedTimelineRenderer extends TimelineRenderer {
+      createTimelineRow(interval, rangeStart, dynamicSpan) {
+        const row = super.createTimelineRow(interval, rangeStart, dynamicSpan);
+        
+        // Add cloud column
+        const cloudDiv = this.createCloudColumn(interval);
+        row.appendChild(cloudDiv);
+        
+        return row;
+      }
+
+      createCloudColumn(interval) {
+        const cloudDiv = document.createElement('div');
+        cloudDiv.className = 'timeline-cloud-column';
+        
+        // Only show cloud info if we have reliable data
+        if (interval.hourlyCloudData && interval.hourlyCloudData.length > 0 && 
+            interval.hourlyCloudData.some(h => h.cloudPercent !== null)) {
+          // Show hourly cloud data as a mini bar chart
+          const miniChart = document.createElement('div');
+          miniChart.style.display = 'flex';
+          miniChart.style.height = '20px';
+          miniChart.style.width = '40px';
+          miniChart.style.background = 'rgba(255,255,255,0.1)';
+          miniChart.style.borderRadius = '3px';
+          miniChart.style.overflow = 'hidden';
+          
+          interval.hourlyCloudData.forEach((hourData, index) => {
+            const bar = document.createElement('div');
+            bar.style.flex = '1';
+            bar.style.height = '100%';
+            if (hourData.cloudPercent !== null) {
+              bar.style.background = `rgba(200, 200, 200, ${hourData.cloudPercent / 100})`;
+              bar.title = `${hourData.time}: ${hourData.cloudPercent}%`;
+            } else {
+              bar.style.background = 'rgba(100, 100, 100, 0.3)'; // Gray for no data
+              bar.title = `${hourData.time}: No data`;
+            }
+            miniChart.appendChild(bar);
+          });
+          
+          cloudDiv.appendChild(miniChart);
+          
+          // Show average below (only if we have valid data)
+          if (interval.cloudCover !== null) {
+            const avgDiv = document.createElement('div');
+            avgDiv.style.fontSize = '8px';
+            avgDiv.style.marginTop = '2px';
+            avgDiv.textContent = `${interval.cloudCover}%`;
+            cloudDiv.appendChild(avgDiv);
+          }
+        } else {
+          // No reliable cloud data available
+          cloudDiv.innerHTML = '<div style="color: #666; font-size: 8px;">No forecast</div>';
+        }
+        
+        return cloudDiv;
+      }
+
+      createIntervalBar(interval, startPercent, widthPercent, row) {
+        const intervalBar = super.createIntervalBar(interval, startPercent, widthPercent, row);
+        
+        // Keep the original blue color for all intervals
+        intervalBar.style.background = 'linear-gradient(135deg, #4a90e2 0%, #357abd 100%)';
+        
+        // Add cloud overlay only if we have reliable hourly cloud data
+        if (interval.hourlyCloudData && interval.hourlyCloudData.length > 0) {
+          // Check if any of the cloud data is valid (not null)
+          const hasValidCloudData = interval.hourlyCloudData.some(h => h.cloudPercent !== null);
+          if (hasValidCloudData) {
+            this.addCloudOverlay(intervalBar, interval, startPercent, widthPercent);
+          }
+        }
+        
+        // Bring ALL text elements to the foreground after cloud overlays are added
+        this.bringAllTextToFront(intervalBar);
+        
+        return intervalBar;
+      }
+
+      bringAllTextToFront(intervalBar) {
+        // Find ALL text elements in the interval bar, but be more selective
+        const allTextElements = intervalBar.querySelectorAll('*');
+        
+        allTextElements.forEach(element => {
+          // Check if element contains text content and is not a cloud percentage
+          if (element.textContent && element.textContent.trim() !== '') {
+            const text = element.textContent.trim();
+            
+            // Skip cloud percentage text we added (those stay where they are)
+            // But bring forward moon phase info and time labels
+            const isCloudPercentage = /^\d+%$/.test(text);
+            const isMoonInfo = /^\d+\.?\d*h$/.test(text); // Like "3.9h", "2.1h"
+            const isTimeLabel = text.includes('PM') || text.includes('AM');
+            
+            if (!isCloudPercentage && (isMoonInfo || isTimeLabel)) {
+              // Only modify z-index and text styling, don't change positioning
+              element.style.zIndex = '15'; // Higher than cloud overlays
+              element.style.color = '#000000'; // Black text for visibility
+              element.style.fontWeight = '600';
+              element.style.textShadow = '0 0 3px rgba(255,255,255,0.9), 0 0 6px rgba(255,255,255,0.7)';
+              
+              // Don't change position - let it stay in its original layout position
+              // element.style.position = 'relative'; // Remove this to avoid layout issues
+              
+              console.log(`  ✨ Enhanced text visibility: "${text}"`);
+            }
+          }
+        });
+        
+        // Handle direct text nodes more carefully
+        const walker = document.createTreeWalker(
+          intervalBar,
+          NodeFilter.SHOW_TEXT,
+          {
+            acceptNode: function(node) {
+              // Only accept text nodes that aren't already wrapped and contain meaningful text
+              const text = node.textContent.trim();
+              if (text === '' || /^\d+%$/.test(text)) {
+                return NodeFilter.FILTER_REJECT;
+              }
+              // Check if parent already has our styling
+              if (node.parentElement && node.parentElement.style.zIndex === '15') {
+                return NodeFilter.FILTER_REJECT;
+              }
+              return NodeFilter.FILTER_ACCEPT;
+            }
+          },
+          false
+        );
+        
+        let textNode;
+        while (textNode = walker.nextNode()) {
+          const text = textNode.textContent.trim();
+          const isMoonInfo = /^\d+\.?\d*h$/.test(text);
+          const isTimeLabel = text.includes('PM') || text.includes('AM');
+          
+          if (isMoonInfo || isTimeLabel) {
+            // Wrap text nodes in spans to style them, but preserve layout
+            const span = document.createElement('span');
+            span.style.zIndex = '15';
+            span.style.color = '#000000';
+            span.style.fontWeight = '600';
+            span.style.textShadow = '0 0 3px rgba(255,255,255,0.9), 0 0 6px rgba(255,255,255,0.7)';
+            // Don't set position to avoid layout disruption
+            
+            textNode.parentNode.replaceChild(span, textNode);
+            span.appendChild(textNode);
+            
+            console.log(`  ✨ Enhanced text node: "${text}"`);
+          }
+        }
+      }
+
+      addCloudOverlay(intervalBar, interval, startPercent, widthPercent) {
+        console.log(`🌤️ Adding cloud overlays for ${interval.dayLabel}`);
+        
+        // Ensure the interval bar has relative positioning for absolute children
+        if (intervalBar.style.position !== 'relative') {
+          intervalBar.style.position = 'relative';
+        }
+        
+        const totalIntervalHours = interval.endDT.diff(interval.startDT, 'hours').hours;
+        
+        console.log(`  Interval: ${interval.startDT.toFormat('h:mm a')} to ${interval.endDT.toFormat('h:mm a')} (${totalIntervalHours.toFixed(2)} hours)`);
+        
+        let overlayCount = 0;
+        
+        // Create overlays for each hour that intersects with the dark interval
+        interval.hourlyCloudData.forEach((hourData) => {
+          if (hourData.cloudPercent !== null) {
+            const hourStart = hourData.dateTime;
+            const hourEnd = hourData.dateTime.plus({ hours: 1 });
+            
+            // Check if this hour overlaps with the dark interval
+            const overlapStart = hourStart > interval.startDT ? hourStart : interval.startDT;
+            const overlapEnd = hourEnd < interval.endDT ? hourEnd : interval.endDT;
+            
+            if (overlapStart < overlapEnd) {
+              // Calculate the overlap duration and position
+              const overlapDuration = overlapEnd.diff(overlapStart, 'hours').hours;
+              const overlapOffsetFromInterval = overlapStart.diff(interval.startDT, 'hours').hours;
+              
+              // Position within the interval bar
+              const leftPercent = (overlapOffsetFromInterval / totalIntervalHours) * 100;
+              const widthPercent = (overlapDuration / totalIntervalHours) * 100;
+              
+              console.log(`    Hour ${hourStart.toFormat('h a')}: ${hourData.cloudPercent}% clouds`);
+              console.log(`      Overlap: ${overlapStart.toFormat('h:mm')} to ${overlapEnd.toFormat('h:mm')} (${overlapDuration.toFixed(2)}h)`);
+              console.log(`      Position: ${leftPercent.toFixed(1)}% left, ${widthPercent.toFixed(1)}% wide`);
+              
+              // Create cloud overlay
+              const cloudOverlay = document.createElement('div');
+              cloudOverlay.style.position = 'absolute';
+              cloudOverlay.style.left = `${leftPercent}%`;
+              cloudOverlay.style.width = `${widthPercent}%`;
+              cloudOverlay.style.height = '100%';
+              cloudOverlay.style.top = '0';
+              cloudOverlay.style.pointerEvents = 'none';
+              cloudOverlay.style.borderRadius = '2px';
+              cloudOverlay.style.zIndex = '5';
+              cloudOverlay.style.display = 'flex';
+              cloudOverlay.style.alignItems = 'center';
+              cloudOverlay.style.justifyContent = 'center';
+              
+              // Use discrete color coding instead of opacity for better readability
+              let cloudColor, textColor;
+              if (hourData.cloudPercent <= 25) {
+                cloudColor = 'rgba(34, 197, 94, 0.8)'; // Green for clear
+                textColor = '#000000';
+              } else if (hourData.cloudPercent <= 50) {
+                cloudColor = 'rgba(251, 191, 36, 0.8)'; // Yellow for partly cloudy
+                textColor = '#000000';
+              } else if (hourData.cloudPercent <= 75) {
+                cloudColor = 'rgba(249, 115, 22, 0.8)'; // Orange for mostly cloudy
+                textColor = '#000000';
+              } else {
+                cloudColor = 'rgba(239, 68, 68, 0.8)'; // Red for overcast
+                textColor = '#FFFFFF';
+              }
+              
+              cloudOverlay.style.background = cloudColor;
+              cloudOverlay.style.border = '1px solid rgba(255,255,255,0.3)';
+              
+              // Add cloud percentage text on top
+              const cloudText = document.createElement('div');
+              cloudText.style.fontSize = '10px';
+              cloudText.style.fontWeight = '600';
+              cloudText.style.color = textColor;
+              cloudText.style.textShadow = '0 1px 2px rgba(0,0,0,0.5)';
+              cloudText.style.whiteSpace = 'nowrap';
+              cloudText.style.userSelect = 'none';
+              cloudText.textContent = `${hourData.cloudPercent}%`;
+              
+              cloudOverlay.appendChild(cloudText);
+              
+              // Add tooltip
+              cloudOverlay.title = `${hourStart.toFormat('h a')}-${hourEnd.toFormat('h a')}: ${hourData.cloudPercent}% clouds`;
+              
+              // Add to the interval bar
+              intervalBar.appendChild(cloudOverlay);
+              overlayCount++;
+              
+              console.log(`      ✅ Added overlay #${overlayCount} with ${cloudColor}`);
+            }
+          }
+        });
+        
+        console.log(`  📊 Total overlays added: ${overlayCount}`);
+      }
+
+      createTimelineHeader(container, intervals, sunThreshold) {
+        super.createTimelineHeader(container, intervals, sunThreshold);
+        
+        // Update header to mention cloud integration
+        const header = container.querySelector('.timeline-title');
+        if (intervals.some(iv => iv.cloudCover !== undefined)) {
+          header.textContent = 'Dark Sky Timeline with Cloud Forecast';
+        }
+      }
+    }
+
+    // Initialize enhanced app
+    document.addEventListener('DOMContentLoaded', () => {
+      new EnhancedAppController();
+    });
+    
+    // Toggle controls function (unchanged)
+    function toggleControls() {
+      const controls = document.getElementById('controls');
+      const toggle = document.getElementById('controlsToggle');
+      
+      if (controls.classList.contains('collapsed')) {
+        controls.classList.remove('collapsed');
+        controls.classList.add('expanded');
+        toggle.textContent = '▲';
+      } else {
+        controls.classList.remove('expanded');
+        controls.classList.add('collapsed');
+        toggle.textContent = '▼';
+      }
+    }
+  </script>
 </body>
 </html>
